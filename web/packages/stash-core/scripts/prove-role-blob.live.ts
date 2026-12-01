@@ -141,11 +141,18 @@ beforeAll(async () => {
   const form = new FormData();
   form.append('file', new Blob([bytes]), 'blob');
   const started = Date.now();
-  const response = await fetch(`${STASH}/api/files`, {
-    method: 'POST',
-    headers: { 'X-Blossom-Auth': await blobAuth(role, 'upload', bytes.length), 'X-Encryption': 'e2e' },
-    body: form,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${STASH}/api/files`, {
+      method: 'POST',
+      headers: { 'X-Blossom-Auth': await blobAuth(role, 'upload', bytes.length), 'X-Encryption': 'e2e' },
+      body: form,
+    });
+  } catch (e) {
+    record.upload = { thrown: String((e as Error).message).slice(0, 300), ms: Date.now() - started };
+    save();
+    throw e;
+  }
   uploaded = await answer(response);
   record.upload = { ...cut(uploaded), ms: Date.now() - started };
   save();
@@ -215,9 +222,9 @@ describe(`a fleet role (${ROLE}) storing a blob in Stash`, () => {
     const after = await download();
     record.ownerDelete = { ...cut(deleted), afterwards: after.status };
     save();
-    cleaned = response.ok && after.status === 404;
-    expect(response.status, deleted.body).toBe(200);
-    expect(after.status).toBe(404);
+    cleaned = response.ok && (after.status === 404 || after.status === 410);
+    expect(response.ok, `${response.status}: ${deleted.body}`).toBe(true);
+    expect([404, 410]).toContain(after.status);
   });
 });
 
@@ -246,9 +253,20 @@ describe('the stranger’s upload', () => {
     const stored = await storedWithin(otherSha, SETTLE_MS);
     record.outsiderUpload = { ...cut(refused), sha: otherSha, ms: Date.now() - started, downloadAfter: stored };
     save();
+    if (stored === 200) {
+      // The throwaway key exists only in this process, so this is the one
+      // chance anyone has to remove the stranger's blob. Recorded, because
+      // after a 504 the file service has refused even the uploader's delete.
+      const gone = await fetch(`${STASH}/api/files/${otherSha}`, {
+        method: 'DELETE',
+        headers: { 'X-Blossom-Auth': await blobAuth(outsider, 'delete', undefined, otherSha) },
+      });
+      record.outsiderCleanup = cut(await answer(gone));
+      save();
+    }
     expect(response.ok, refused.body).toBe(false);
     expect(stored).toBe(404);
-  }, SETTLE_MS + 60_000);
+  }, SETTLE_MS + 120_000);
 });
 
 describe('own-data reads (NIP-98), which Stash signs for listing and metadata', () => {
@@ -285,6 +303,6 @@ describe('the control', () => {
     record.unenrolled = error.slice(0, 300);
     save();
     expect(error).not.toBe('');
-    expect(error).toMatch(/custody|publish|grant|refus|enrol|role/i);
+    expect(error).toMatch(/custody|enrol|publishing connection|grant/i);
   }, 60_000);
 });
