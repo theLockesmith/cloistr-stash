@@ -64,23 +64,45 @@ const outsider = localSigner(nip19.nsecEncode(generateSecretKey()));
 /** What each step got back, printed at the end whether it passed or not. */
 const record: Record<string, unknown> = { stash: STASH, role: ROLE, sha };
 
+/**
+ * Kept on disk as well as printed, and written FIRST and after every step: a
+ * run that times out can leave a blob nobody can delete, and a cleanup that
+ * hung past its own timeout once took the only copy of that hash with it.
+ */
+const SAVED = join(process.env.STASH_PROBE_DIR ?? tmpdir(), `stash-role-probe-${Date.now()}.json`);
+function save(): void {
+  writeFileSync(SAVED, JSON.stringify(record, null, 2));
+}
+save();
+console.log(`STASH ROLE PROBE record: ${SAVED} (blob ${sha})`);
+
 /** `authBridge.createUploadAuth` / `createDeleteAuth`, signed by `signer`. */
-async function blobAuth(signer: SignerInterface, op: 'upload' | 'delete', size?: number): Promise<string> {
+async function blobAuth(
+  signer: SignerInterface,
+  op: 'upload' | 'delete',
+  size?: number,
+  hash: string = sha,
+): Promise<string> {
   const ts = Math.floor(Date.now() / 1000);
-  const tags = [['t', op], ['x', sha], ['expiration', String(ts + 300)]];
+  const tags = [['t', op], ['x', hash], ['expiration', String(ts + 300)]];
   if (size) tags.push(['size', String(size)]);
   const signed = await signer.signEvent({
     kind: 24242,
     created_at: ts,
     tags,
-    content: `${op === 'upload' ? 'Upload' : 'Delete'} ${sha}`,
+    content: `${op === 'upload' ? 'Upload' : 'Delete'} ${hash}`,
     pubkey: await signer.getPublicKey(),
   });
   return `Nostr ${Buffer.from(JSON.stringify(signed)).toString('base64')}`;
 }
 
+/** Status and body; `body` is whole, and only the record keeps a cut copy. */
 async function answer(response: Response): Promise<{ status: number; body: string }> {
-  return { status: response.status, body: (await response.text()).slice(0, 300) };
+  return { status: response.status, body: await response.text() };
+}
+
+function cut(a: { status: number; body: string }): { status: number; body: string } {
+  return { status: a.status, body: a.body.slice(0, 300) };
 }
 
 async function download(): Promise<{ status: number; bytes?: Uint8Array }> {
@@ -114,6 +136,7 @@ let uploaded: { status: number; body: string } = { status: 0, body: '' };
 beforeAll(async () => {
   rolePubkey = await role.getPublicKey();
   record.rolePubkey = rolePubkey;
+  save();
   // `API.uploadFile`: multipart, filename "blob", X-Blossom-Auth, X-Encryption.
   const form = new FormData();
   form.append('file', new Blob([bytes]), 'blob');
@@ -124,10 +147,12 @@ beforeAll(async () => {
     body: form,
   });
   uploaded = await answer(response);
-  record.upload = { ...uploaded, ms: Date.now() - started };
+  record.upload = { ...cut(uploaded), ms: Date.now() - started };
+  save();
 }, 120_000);
 
 afterAll(async () => {
+  save();
   // Never leave the probe's blob behind, whatever failed above. Keyed on what
   // the download route holds, not on the upload's status: a gateway timeout
   // has been seen to answer 504 for an upload that was in fact stored.
@@ -139,11 +164,8 @@ afterAll(async () => {
       });
     }
   }
-  // Kept on disk as well as printed: a run that times out can leave a blob
-  // nobody can delete, and its hash must not be lost with the terminal.
-  const saved = join(tmpdir(), `stash-role-probe-${Date.now()}.json`);
-  writeFileSync(saved, JSON.stringify(record, null, 2));
-  console.log(`STASH ROLE PROBE (saved to ${saved}) ${JSON.stringify(record, null, 2)}`);
+  save();
+  console.log(`STASH ROLE PROBE (saved to ${SAVED}) ${JSON.stringify(record, null, 2)}`);
 }, SETTLE_MS + 60_000);
 
 describe(`a fleet role (${ROLE}) storing a blob in Stash`, () => {
@@ -154,6 +176,7 @@ describe(`a fleet role (${ROLE}) storing a blob in Stash`, () => {
     // A refusal of the role's key would leave nothing here.
     const status = await storedWithin(sha, SETTLE_MS);
     record.admitted = { downloadStatus: status };
+    save();
     expect(status, `upload answered ${uploaded.status}: ${uploaded.body}`).toBe(200);
   }, SETTLE_MS + 30_000);
 
@@ -165,6 +188,7 @@ describe(`a fleet role (${ROLE}) storing a blob in Stash`, () => {
   it('READS IT BACK byte-identical through the download route', async () => {
     const got = await download();
     record.readBack = { status: got.status, identical: got.bytes ? Buffer.compare(got.bytes, bytes) === 0 : false };
+    save();
     expect(got.status).toBe(200);
     expect(Buffer.compare(got.bytes!, bytes)).toBe(0);
   });
@@ -176,7 +200,8 @@ describe(`a fleet role (${ROLE}) storing a blob in Stash`, () => {
     });
     const refused = await answer(response);
     const after = await download();
-    record.outsiderDelete = { ...refused, blobStillThere: after.status === 200 };
+    record.outsiderDelete = { ...cut(refused), blobStillThere: after.status === 200 };
+    save();
     expect(response.ok, refused.body).toBe(false);
     expect(after.status).toBe(200);
   });
@@ -188,7 +213,8 @@ describe(`a fleet role (${ROLE}) storing a blob in Stash`, () => {
     });
     const deleted = await answer(response);
     const after = await download();
-    record.ownerDelete = { ...deleted, afterwards: after.status };
+    record.ownerDelete = { ...cut(deleted), afterwards: after.status };
+    save();
     cleaned = response.ok && after.status === 404;
     expect(response.status, deleted.body).toBe(200);
     expect(after.status).toBe(404);
@@ -201,27 +227,25 @@ describe('the stranger’s upload', () => {
     // request hangs to the ingress's 30 s limit and answers 504, so the status
     // cannot tell a refusal from a slow success, and only the download route
     // can. Different bytes from the role's, so the two blobs never collide.
+    // Kept STRICT although it has gone red once in four runs: a stranger's
+    // upload being stored is the defect, and a control that tolerated it
+    // would no longer be a control.
     const other = new Uint8Array(randomBytes(4096));
     const otherSha = createHash('sha256').update(other).digest('hex');
-    const ts = Math.floor(Date.now() / 1000);
-    const signed = await outsider.signEvent({
-      kind: 24242,
-      created_at: ts,
-      tags: [['t', 'upload'], ['x', otherSha], ['expiration', String(ts + 300)], ['size', String(other.length)]],
-      content: `Upload ${otherSha}`,
-      pubkey: await outsider.getPublicKey(),
-    });
+    record.outsiderSha = otherSha;
+    save();
     const form = new FormData();
     form.append('file', new Blob([other]), 'blob');
     const started = Date.now();
     const response = await fetch(`${STASH}/api/files`, {
       method: 'POST',
-      headers: { 'X-Blossom-Auth': `Nostr ${Buffer.from(JSON.stringify(signed)).toString('base64')}`, 'X-Encryption': 'e2e' },
+      headers: { 'X-Blossom-Auth': await blobAuth(outsider, 'upload', other.length, otherSha), 'X-Encryption': 'e2e' },
       body: form,
     });
     const refused = await answer(response);
     const stored = await storedWithin(otherSha, SETTLE_MS);
-    record.outsiderUpload = { ...refused, sha: otherSha, ms: Date.now() - started, downloadAfter: stored };
+    record.outsiderUpload = { ...cut(refused), sha: otherSha, ms: Date.now() - started, downloadAfter: stored };
+    save();
     expect(response.ok, refused.body).toBe(false);
     expect(stored).toBe(404);
   }, SETTLE_MS + 60_000);
@@ -235,11 +259,18 @@ describe('own-data reads (NIP-98), which Stash signs for listing and metadata', 
       const url = `${STASH}/api/files?pubkey=${rolePubkey}`;
       const header = await nip98Header(role, { url, method: 'GET' });
       const listed = await answer(await fetch(url, { headers: { Authorization: header } }));
-      record.nip98 = { signed: true, list: listed };
+      record.nip98 = { signed: true, list: cut(listed) };
+      save();
     } catch (e) {
       record.nip98 = { signed: false, error: String((e as Error).message).slice(0, 300) };
+      save();
     }
-  }, 60_000);
+    // Either outcome is a valid measurement; what must not happen is a
+    // signed header the server then calls invalid, which would be a new fault.
+    const nip98 = record.nip98 as { signed: boolean; error?: string; list?: { status: number } };
+    if (nip98.signed) expect(nip98.list?.status).not.toBe(401);
+    else expect(String(nip98.error)).toMatch(/27235|not allowed|refus/i);
+  }, 120_000);
 });
 
 describe('the control', () => {
@@ -252,6 +283,7 @@ describe('the control', () => {
       error = String((e as Error).message);
     }
     record.unenrolled = error.slice(0, 300);
+    save();
     expect(error).not.toBe('');
     expect(error).toMatch(/custody|publish|grant|refus|enrol|role/i);
   }, 60_000);
