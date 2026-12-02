@@ -33,7 +33,7 @@ import { authPort } from './authBridge'
 import { Keys } from './keys'
 import { readFileBytes, type FileRef } from './fileKey'
 import { Relay } from './relay'
-import { BLOB_HOST, DISCOVERY_URL, RELAY_URL } from './serviceConfig'
+import { BLOB_HOST, DISCOVERY_URL, MissingConfigError, RELAY_URL, requireBlobHost } from './serviceConfig'
 import { RelayPrefs } from './relayprefs'
 import type { SignedEvent } from './api'
 import type { StashFile } from './types'
@@ -48,8 +48,12 @@ import type { StashFile } from './types'
  */
 export const PUBLIC_BLOB_HOST = BLOB_HOST
 
-/** The public, unauthenticated URL for an unencrypted blob. */
+/**
+ * The public, unauthenticated URL for an unencrypted blob. Throws
+ * MissingConfigError when no host was given or configured.
+ */
 export function publicBlobUrl(sha256: string, host: string = PUBLIC_BLOB_HOST): string {
+  if (!host) throw new MissingConfigError('CLOISTR_BLOSSOM_URL')
   return `${host.replace(/\/+$/, '')}/${sha256}`
 }
 
@@ -92,6 +96,9 @@ export async function publishPublicly(
   file: StashFile,
   getPlaintext: (file: StashFile) => Promise<Uint8Array>,
 ): Promise<PublishResult> {
+  // Refuse before reading or uploading anything: an unencrypted copy whose
+  // link cannot be built would be published for nothing.
+  requireBlobHost()
   // The account this copy is for: it must not land under another account's quota.
   const fence = Keys.accountFence() ?? undefined
   const bytes = await getPlaintext(file)
@@ -358,6 +365,9 @@ export function publicUrlForFile(file: StashFile): string | null {
   const f = file as unknown as Record<string, unknown>
   const plaintextHash = (f.plaintext_hash || f.plaintextHash) as string | undefined
   if (!plaintextHash) return null
+  // No configured blob host: show no link rather than a guessed one.
+  // Publishing itself throws MissingConfigError, which the user sees.
+  if (!PUBLIC_BLOB_HOST) return null
   return publicBlobUrl(plaintextHash)
 }
 

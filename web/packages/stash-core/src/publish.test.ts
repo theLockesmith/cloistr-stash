@@ -1,4 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+// Stash has no built-in blob host (fail-closed config), so these tests supply
+// one the way a deployment does, through the runtime config, before the module
+// is imported. The unconfigured case is in publish.unconfigured.test.ts.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example' } })
+})
 import { mergeProfilePicture, publicBlobUrl, publicUrlForFile, checkPublished, PUBLIC_BLOB_HOST } from './publish'
 import type { ProfileRead } from './publish'
 import { readProfile, type ProfileSources } from './publish'
@@ -10,7 +17,7 @@ describe('publicBlobUrl', () => {
     // expecting raw bytes. A URL fragment is never sent to the server, so the
     // shared-link form (/public/{hash}#{key}) can never work here.
     const url = publicBlobUrl('abc123')
-    expect(url).toBe('https://blossom.cloistr.xyz/abc123')
+    expect(url).toBe('https://blobs.example/abc123')
     expect(url).not.toContain('#')
     expect(url).not.toContain('/public/')
   })
@@ -21,8 +28,8 @@ describe('publicBlobUrl', () => {
     )
   })
 
-  it('defaults to the documented public host', () => {
-    expect(PUBLIC_BLOB_HOST).toBe('https://blossom.cloistr.xyz')
+  it('uses the configured public host', () => {
+    expect(PUBLIC_BLOB_HOST).toBe('https://blobs.example')
   })
 })
 

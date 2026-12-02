@@ -17,19 +17,42 @@ func envFrom(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-func TestRuntimeConfigDefaultsAreProduction(t *testing.T) {
+// Fail closed: an unset key is served empty, never as a production host, so a
+// staging deployment that forgets one cannot silently talk to production.
+func TestRuntimeConfigHasNoProductionFallback(t *testing.T) {
 	got := mustRuntimeConfig(t, envFrom(nil))
-	want := RuntimeConfig{
-		RelayURL:     "wss://relay.cloistr.xyz",
-		BlossomURL:   "https://blossom.cloistr.xyz",
-		DiscoveryURL: "https://discover.cloistr.xyz",
-		SignerURL:    "https://signer.cloistr.xyz",
-		AppURL:       "https://stash.cloistr.xyz",
-		Environment:  "production",
-		EmbedParents: "https://space.cloistr.xyz",
+	if got != (RuntimeConfig{}) {
+		t.Fatalf("with no environment every value must be empty, got %+v", got)
 	}
-	if got != want {
-		t.Fatalf("defaults:\n got %+v\nwant %+v", got, want)
+}
+
+func TestConfigJSWithNoEnvironmentNamesNoProductionHost(t *testing.T) {
+	s := setupTestServer(t)
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(nil))
+	_, w := configJS(t, s)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if body := w.Body.String(); strings.Contains(body, "cloistr.xyz") || strings.Contains(body, "production") {
+		t.Fatalf("/config.js names production with no environment set: %q", body)
+	}
+}
+
+func TestMissingRuntimeConfigKeys(t *testing.T) {
+	all := []string{
+		"CLOISTR_RELAY_URL", "CLOISTR_BLOSSOM_URL", "CLOISTR_DISCOVERY_URL", "CLOISTR_SIGNER_URL",
+		"CLOISTR_APP_URL", "CLOISTR_ENVIRONMENT", "CLOISTR_EMBED_PARENTS",
+	}
+	if got := missingRuntimeConfigKeys(RuntimeConfig{}); strings.Join(got, ",") != strings.Join(all, ",") {
+		t.Errorf("empty config: missing = %v, want %v", got, all)
+	}
+	full := mustRuntimeConfig(t, envFrom(map[string]string{
+		"CLOISTR_RELAY_URL": "wss://r", "CLOISTR_BLOSSOM_URL": "https://b", "CLOISTR_DISCOVERY_URL": "https://d",
+		"CLOISTR_SIGNER_URL": "https://s", "CLOISTR_APP_URL": "https://a", "CLOISTR_ENVIRONMENT": "staging",
+		"CLOISTR_EMBED_PARENTS": "https://p.example",
+	}))
+	if got := missingRuntimeConfigKeys(full); len(got) != 0 {
+		t.Errorf("full config: missing = %v, want none", got)
 	}
 }
 
@@ -94,12 +117,12 @@ func TestConfigJSServesRuntimeConfig(t *testing.T) {
 	}
 	want := map[string]string{
 		"relayUrl":     "wss://relay.staging.cloistr.xyz",
-		"blossomUrl":   "https://blossom.cloistr.xyz",
-		"discoveryUrl": "https://discover.cloistr.xyz",
-		"signerUrl":    "https://signer.cloistr.xyz",
-		"appUrl":       "https://stash.cloistr.xyz",
+		"blossomUrl":   "",
+		"discoveryUrl": "",
+		"signerUrl":    "",
+		"appUrl":       "",
 		"environment":  "staging",
-		"embedParents": "https://space.cloistr.xyz",
+		"embedParents": "",
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -129,7 +152,7 @@ func TestConfigJSWinsOverStaticFile(t *testing.T) {
 	}
 	s := setupTestServer(t)
 	s.webDir = dir
-	s.runtimeConfig = mustRuntimeConfig(t, envFrom(nil))
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_ENVIRONMENT": "production"}))
 
 	got, _ := configJS(t, s)
 	if got["environment"] != "production" {
@@ -222,7 +245,7 @@ func staticHeaders(t *testing.T, s *Server, path string) http.Header {
 
 func TestOnlyEmbedPagesMayBeFramed(t *testing.T) {
 	s := setupTestServer(t)
-	s.runtimeConfig = mustRuntimeConfig(t, envFrom(nil))
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": "https://space.cloistr.xyz"}))
 
 	h := staticHeaders(t, s, "/embed/files")
 	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors https://space.cloistr.xyz" {
@@ -246,6 +269,17 @@ func TestOnlyEmbedPagesMayBeFramed(t *testing.T) {
 func TestEmbedRefusesFramingWithAnEmptyParentList(t *testing.T) {
 	s := setupTestServer(t)
 	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_EMBED_PARENTS": ","}))
+	h := staticHeaders(t, s, "/embed/files")
+	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
+		t.Errorf("CSP = %q, want 'none'", got)
+	}
+}
+
+// No embed parent configured means nobody may frame the embed; it never falls
+// back to production Space.
+func TestEmbedRefusesFramingWithNoParentConfigured(t *testing.T) {
+	s := setupTestServer(t)
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(nil))
 	h := staticHeaders(t, s, "/embed/files")
 	if got := h.Get("Content-Security-Policy"); got != "frame-ancestors 'none'" {
 		t.Errorf("CSP = %q, want 'none'", got)

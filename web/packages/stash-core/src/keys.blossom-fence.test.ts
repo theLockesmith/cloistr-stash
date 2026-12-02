@@ -30,6 +30,11 @@ const signer = {
   nip44Decrypt: async (_pk: string, ct: string) => ct.replace('nip44:', ''),
 }
 
+// The public copy needs a configured blob host (fail-closed config), or it
+// refuses before reaching the signing step this file tests.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { __CLOISTR_CONFIG__: { blossomUrl: 'https://blobs.example' } })
+})
 vi.mock('./relay', () => ({ Relay: { subscribe: async () => [], query: async () => [] } }))
 vi.mock('./authBridge', () => ({
   authPort: {
