@@ -15,8 +15,12 @@ import (
 //
 // It is the Go equivalent of the nginx template in collab-common's
 // docs/runtime-config-adoption.md: the same CLOISTR_* variables, the same
-// window.__CLOISTR_CONFIG__ global, production values when a variable is
-// unset (so an image given no configuration behaves exactly as before).
+// window.__CLOISTR_CONFIG__ global.
+//
+// FAIL CLOSED: there are no defaults. A variable that is unset is served as an
+// empty string, and the page treats an empty value as missing configuration
+// (an error), never as permission to use a production host. The deployment
+// must set every key; the server logs the missing ones at startup.
 type RuntimeConfig struct {
 	RelayURL     string `json:"relayUrl"`
 	BlossomURL   string `json:"blossomUrl"`
@@ -30,9 +34,6 @@ type RuntimeConfig struct {
 	// against it. Empty means no site may frame the embed.
 	EmbedParents string `json:"embedParents"`
 }
-
-// defaultEmbedParents is production Space, the only app that frames Stash.
-const defaultEmbedParents = "https://space.cloistr.xyz"
 
 // embedOrigin is the only shape an embed parent may take: https://host[:port],
 // or http on localhost for development. Lower case, no trailing dot, no path,
@@ -57,23 +58,17 @@ func parseEmbedParents(raw string) (string, error) {
 }
 
 func runtimeConfigFromEnv(getenv func(string) string) (RuntimeConfig, error) {
-	get := func(key, def string) string {
-		if v := getenv(key); v != "" {
-			return v
-		}
-		return def
-	}
-	parents, err := parseEmbedParents(get("CLOISTR_EMBED_PARENTS", defaultEmbedParents))
+	parents, err := parseEmbedParents(getenv("CLOISTR_EMBED_PARENTS"))
 	if err != nil {
 		return RuntimeConfig{}, err
 	}
 	return RuntimeConfig{
-		RelayURL:     get("CLOISTR_RELAY_URL", "wss://relay.cloistr.xyz"),
-		BlossomURL:   get("CLOISTR_BLOSSOM_URL", "https://blossom.cloistr.xyz"),
-		DiscoveryURL: get("CLOISTR_DISCOVERY_URL", "https://discover.cloistr.xyz"),
-		SignerURL:    get("CLOISTR_SIGNER_URL", "https://signer.cloistr.xyz"),
-		AppURL:       get("CLOISTR_APP_URL", "https://stash.cloistr.xyz"),
-		Environment:  get("CLOISTR_ENVIRONMENT", "production"),
+		RelayURL:     getenv("CLOISTR_RELAY_URL"),
+		BlossomURL:   getenv("CLOISTR_BLOSSOM_URL"),
+		DiscoveryURL: getenv("CLOISTR_DISCOVERY_URL"),
+		SignerURL:    getenv("CLOISTR_SIGNER_URL"),
+		AppURL:       getenv("CLOISTR_APP_URL"),
+		Environment:  getenv("CLOISTR_ENVIRONMENT"),
 		EmbedParents: parents,
 	}, nil
 }
@@ -112,4 +107,25 @@ func (s *Server) setFrameHeaders(w http.ResponseWriter, path string) {
 func isEmbedPath(p string) bool {
 	p = path.Clean("/" + p)
 	return p == "/embed" || strings.HasPrefix(p, "/embed/")
+}
+
+// missingRuntimeConfigKeys names, in a fixed order, every CLOISTR_* variable
+// that left its value empty, so the server can say at startup what the page
+// will be missing.
+func missingRuntimeConfigKeys(c RuntimeConfig) []string {
+	var missing []string
+	for _, kv := range []struct{ key, value string }{
+		{"CLOISTR_RELAY_URL", c.RelayURL},
+		{"CLOISTR_BLOSSOM_URL", c.BlossomURL},
+		{"CLOISTR_DISCOVERY_URL", c.DiscoveryURL},
+		{"CLOISTR_SIGNER_URL", c.SignerURL},
+		{"CLOISTR_APP_URL", c.AppURL},
+		{"CLOISTR_ENVIRONMENT", c.Environment},
+		{"CLOISTR_EMBED_PARENTS", c.EmbedParents},
+	} {
+		if kv.value == "" {
+			missing = append(missing, kv.key)
+		}
+	}
+	return missing
 }

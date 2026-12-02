@@ -113,6 +113,10 @@ func New(cfg *config.Config, blossomClient *blossom.Client, metadataStore *metad
 	if err != nil {
 		return nil, err
 	}
+	if missing := missingRuntimeConfigKeys(runtimeConfig); len(missing) > 0 {
+		logger.Warn("page configuration incomplete: these are served empty and the page will report them missing (no production fallback)",
+			"missing", strings.Join(missing, ","))
+	}
 
 	// Create auth middleware with appropriate mode
 	var authMiddle *auth.AuthMiddleware
