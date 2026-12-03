@@ -7,6 +7,7 @@
 // imported ported module; the global `Auth` is injected via configure() as a
 // typed RelayPrefsAuthPort.
 
+import { PublishTimeoutError, PUBLISH_TIMEOUT_MS } from '@cloistr/collab-common/core'
 import { Relay } from './relay'
 import type { SignedEvent, UnsignedEvent } from './relay'
 import { DISCOVERY_URL, RELAY_URL } from './serviceConfig'
@@ -343,38 +344,51 @@ export const RelayPrefs = {
       return Relay.publish(event)
     }
 
+    // Our own relay goes through the shared Relay module (bounded, NIP-42).
+    // Every other relay gets its own socket, bounded the same way: one
+    // PUBLISH_TIMEOUT_MS for the whole exchange, a hang-up before the OK fails
+    // at once, and the socket is always closed.
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url)
-      const timeout = setTimeout(() => {
-        ws.close()
-        reject(new Error('Timeout'))
-      }, 10000)
+      let settled = false
+      let ws: WebSocket | null = null
+      const finish = (err: Error | null) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeout)
+        try {
+          ws?.close()
+        } catch {
+          /* already closed */
+        }
+        if (err) reject(err)
+        else resolve({ success: true })
+      }
+      const timeout = setTimeout(() => finish(new PublishTimeoutError(PUBLISH_TIMEOUT_MS)), PUBLISH_TIMEOUT_MS)
+
+      try {
+        ws = new WebSocket(url)
+      } catch (err) {
+        finish(err instanceof Error ? err : new Error(String(err)))
+        return
+      }
 
       ws.onopen = () => {
-        ws.send(JSON.stringify(['EVENT', event]))
+        ws?.send(JSON.stringify(['EVENT', event]))
       }
 
       ws.onmessage = (msg) => {
         try {
           const message = JSON.parse(msg.data)
           if (message[0] === 'OK' && message[1] === event.id) {
-            clearTimeout(timeout)
-            ws.close()
-            if (message[2]) {
-              resolve({ success: true })
-            } else {
-              reject(new Error(message[3] || 'Rejected'))
-            }
+            finish(message[2] ? null : new Error(message[3] || 'Rejected'))
           }
         } catch (err) {
           console.warn('RelayPrefs: Failed to parse relay message:', (err as Error).message, msg.data)
         }
       }
 
-      ws.onerror = () => {
-        clearTimeout(timeout)
-        reject(new Error('Connection failed'))
-      }
+      ws.onerror = () => finish(new Error('Connection failed'))
+      ws.onclose = () => finish(new Error(`${url}: closed before answering`))
     })
   },
 }
