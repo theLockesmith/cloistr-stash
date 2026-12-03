@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.aegis-hq.xyz/coldforge/cloistr-common/buildinfo"
 	"io"
 	"log/slog"
 	"net/http"
@@ -162,6 +163,10 @@ func (s *Server) registerRoutes() {
 
 	// Runtime service configuration for the web app (outranks the "/" static route)
 	s.mux.HandleFunc("GET /config.js", s.handleConfigJS)
+
+	// Build identity (commit, ref, pipeline, build time), public and uncached,
+	// so a rollout can be proven against the pipeline that built it.
+	s.mux.Handle("/version.json", buildinfo.Handler())
 
 	// Metrics endpoint; the relay and Blossom gauges read this server's state
 	s.mux.Handle("GET /metrics", metrics.Handler())
