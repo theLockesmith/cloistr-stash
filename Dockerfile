@@ -35,7 +35,15 @@ RUN go mod download
 
 COPY cmd/ cmd/
 COPY internal/ internal/
-RUN go build -o coldforge-drive ./cmd/server
+# Build identity for /version.json. The ARGs come after `go mod download` so the
+# dependency layer stays cached; the shared kaniko template passes all three.
+# -require fails the build rather than ship a binary that cannot name its
+# commit (.git is excluded by .dockerignore, so git cannot stand in for CI).
+ARG CI_COMMIT_SHA
+ARG CI_COMMIT_REF_NAME
+ARG CI_PIPELINE_ID
+RUN LDF=$(go run git.aegis-hq.xyz/coldforge/cloistr-common/buildinfo/ldflags -require) && \
+    go build -ldflags "-w -s $LDF" -o coldforge-drive ./cmd/server
 
 # --- Stage 3: runtime ---
 FROM alpine:latest
