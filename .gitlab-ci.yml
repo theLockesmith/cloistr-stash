@@ -1,6 +1,7 @@
 stages:
   - test
   - build
+  - smoke
 
 variables:
   GO_VERSION: "1.25"
@@ -17,6 +18,9 @@ include:
   - project: 'coldforge/ci-templates'
     ref: main
     file: '/templates/kaniko-build.yml'
+  - project: 'coldforge/ci-templates'
+    ref: main
+    file: '/templates/frontend-smoke.yml'
 
 .go-cache: &go-cache
   cache:
@@ -57,6 +61,42 @@ build:
       - script_failure
   variables:
     KANIKO_EXTRA_FLAGS: "--build-arg=NPM_TOKEN=${CI_JOB_TOKEN}"
+
+# Load the image `build` just pushed in real Chromium. A build that compiles can
+# still not start (a shared @cloistr/* update, a bad chunk split), and those
+# updates merge themselves on a green pipeline. Rules come from the template:
+# merge requests, master, and branches without an MR.
+#
+# Two checks, both always run:
+#   /tmp/smoke.js (shared template)   console errors and uncaught page errors
+#   tests/smoke/signed-out-page.js    the sign-in page is really on screen. The
+#     template falls back to measuring <body>, and ours always holds a comment
+#     and a script tag, so on its own it passes a completely blank page.
+#
+# The variables reach the app container too. Every address is a reserved
+# .invalid name or a closed local port: nothing here can reach production, and
+# the server starts without Blossom, a relay or a database.
+smoke-test:
+  extends: .smoke-test
+  needs: ["build"]
+  variables:
+    USE_CLOISTR_FALLBACK: "false"
+    DRIVE_RELAY_URL: "ws://127.0.0.1:9"
+    DRIVE_BLOSSOM_URL: "http://127.0.0.1:9"
+    CLOISTR_RELAY_URL: "wss://relay.smoke.invalid"
+    CLOISTR_BLOSSOM_URL: "https://blossom.smoke.invalid"
+    CLOISTR_DISCOVERY_URL: "https://discover.smoke.invalid"
+    CLOISTR_SIGNER_URL: "https://signer.smoke.invalid"
+    CLOISTR_APP_URL: "http://appundertest:8080"
+    CLOISTR_ENVIRONMENT: "test"
+    CLOISTR_EMBED_PARENTS: "https://space.smoke.invalid"
+    CLOISTR_BASE_DOMAIN: "smoke.invalid"
+  script:
+    - |
+      rc=0
+      node /tmp/smoke.js || rc=1
+      node tests/smoke/signed-out-page.js || rc=1
+      exit $rc
 
 # The Go jobs are SCOPED TO GO CHANGES on merge requests.
 #
