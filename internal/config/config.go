@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -28,6 +29,9 @@ type AuthConfig struct {
 	// session cookie (or a Bearer signer JWT) is accepted as an alternative to a
 	// Blossom Nostr-event auth header — unified-auth slice 3 convergence.
 	SignerURL string `yaml:"signer_url"`
+	// CookieName is the signer's session cookie, from CLOISTR_AUTH_COOKIE_NAME
+	// only. Empty means auth.DefaultSessionCookie; otherwise no other name is read.
+	CookieName string `yaml:"-"`
 }
 
 // ServerConfig represents HTTP server configuration
@@ -157,6 +161,12 @@ func Load(path string) (*Config, error) {
 	}
 	if signerURL := os.Getenv("DRIVE_SIGNER_URL"); signerURL != "" {
 		cfg.Auth.SignerURL = signerURL
+	}
+	if name := os.Getenv("CLOISTR_AUTH_COOKIE_NAME"); name != "" {
+		if err := (&http.Cookie{Name: name}).Valid(); err != nil {
+			return nil, fmt.Errorf("CLOISTR_AUTH_COOKIE_NAME: %q is not a valid cookie name", name)
+		}
+		cfg.Auth.CookieName = name
 	}
 	if whitelist := os.Getenv("DRIVE_WHITELIST"); whitelist != "" {
 		// Comma-separated pubkeys

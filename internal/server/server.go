@@ -126,6 +126,7 @@ func New(cfg *config.Config, blossomClient *blossom.Client, metadataStore *metad
 	} else {
 		authMiddle = auth.NewAuthMiddleware(whitelist, cfg.Auth.SignerURL, logger)
 	}
+	authMiddle.SetSessionCookie(cfg.Auth.CookieName)
 	authMiddle.SetHTTPAuth(cfg.Server.AuthOrigins)
 	if len(cfg.Server.AuthOrigins) == 0 {
 		logger.Warn("DRIVE_AUTH_ORIGINS not set: NIP-98 'u' tags are checked against the request's Host headers")
