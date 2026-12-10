@@ -22,9 +22,6 @@ import './index.css'
 // which is exactly when auth and relay setup happen.
 installDebugConsole()
 
-// DELIBERATE BREAK to prove the smoke-test job; reverted in the next commit.
-;(undefined as unknown as typeof React).createContext(null)
-
 // /public/{sha256}#{key} is a share link's reader page (src/public). It gets
 // its own small tree: no sign-in, no PWA notice, no full app.
 const PublicRoot = lazy(() => import('./public/PublicRoot'))
