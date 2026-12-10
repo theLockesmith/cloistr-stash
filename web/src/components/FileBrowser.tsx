@@ -399,34 +399,25 @@ export function FileBrowser() {
           <div className="fb-status fb-empty">No matches.</div>
         ) : (
           <div className="fb-list" role="list">
-            {searchResults.map((r) => {
-              const asFile: StashFile = {
-                sha256: r.sha256,
-                name: r.name,
-                mime_type: r.mimeType,
-                id: r.fileId,
-                encrypted: true,
-              }
-              return (
-                <div
-                  key={r.fileId}
-                  className="fb-row fb-file"
-                  role="listitem"
-                  onContextMenu={(e) => openContextMenu(e, fileMenuItems(asFile))}
-                >
-                  <span className="fb-checkbox" />
-                  <button type="button" className="fb-name" onClick={() => openInfo(asFile)}>
-                    <span className="fb-icon" aria-hidden="true">
-                      {getFileIcon(r.mimeType, true)}
-                    </span>
-                    <span className="fb-name-text">{r.name}</span>
-                  </button>
-                  <span className="fb-size">{formatFileSize(r.size)}</span>
-                  <span className="fb-date" />
-                  <RowMenu label={`Actions for ${r.name}`} items={fileMenuItems(asFile)} />
-                </div>
-              )
-            })}
+            {searchResults.map((file) => (
+              <div
+                key={file.id}
+                className="fb-row fb-file"
+                role="listitem"
+                onContextMenu={(e) => openContextMenu(e, fileMenuItems(file))}
+              >
+                <span className="fb-checkbox" />
+                <button type="button" className="fb-name" onClick={() => openInfo(file)}>
+                  <span className="fb-icon" aria-hidden="true">
+                    {getFileIcon(file.mime_type, true)}
+                  </span>
+                  <span className="fb-name-text">{file.name}</span>
+                </button>
+                <span className="fb-size">{formatFileSize(file.size)}</span>
+                <span className="fb-date" />
+                <RowMenu label={`Actions for ${file.name}`} items={fileMenuItems(file)} />
+              </div>
+            ))}
           </div>
         )}
         {modals}

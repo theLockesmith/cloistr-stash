@@ -40,9 +40,9 @@ import {
 } from '@cloistr/stash-core/operations'
 import { useNostrAuth } from '@cloistr/auth'
 import { busyWhileRunning } from '../pwaUpdate'
-import { fetchDrive, filesIn, foldersIn } from './driveSource'
+import { fetchDrive, filesFound, filesIn, foldersIn } from './driveSource'
 import { uploadFiles as libUploadFiles, copyFile as libCopyFile, type UploadItem } from '@cloistr/stash-core/upload'
-import { Search, type SearchResult } from '@cloistr/stash-core/search'
+import { Search } from '@cloistr/stash-core/search'
 import { Sharing, type DecryptedIncomingShare, type IncomingShare } from '@cloistr/stash-core/sharing'
 import { withAccess, type RecentEntry } from './recent'
 import { findNewShareNotifications, loadNotifications, saveNotifications, type ShareSummary } from './notificationStore'
@@ -122,7 +122,7 @@ export interface StashContextValue {
   uploadFiles: (files: File[]) => Promise<void>
   /** Clear the Uploads panel. */
   dismissUploads: () => void
-  searchResults: SearchResult[] | null
+  searchResults: StashFile[] | null
   runSearch: (query: string) => Promise<void>
   clearSearch: () => void
   sharedItems: DecryptedIncomingShare[]
@@ -241,7 +241,8 @@ export function StashProvider({ children }: { children: ReactNode }) {
   const [starredFiles, setStarredFiles] = useState<ReadonlySet<string>>(() => loadStarred())
   const [uploadItems, setUploadItems] = useState<UploadItem[]>([])
   const dismissUploads = useCallback(() => setUploadItems([]), [])
-  const [searchResults, setSearchResults] = useState<SearchResult[] | null>(null)
+  const [searchResults, setSearchResults] = useState<StashFile[] | null>(null)
+  const searchRunRef = useRef(0) // only the newest search may fill the screen
   const [sharedItems, setSharedItems] = useState<DecryptedIncomingShare[]>([])
   const [migrationFiles, setMigrationFiles] = useState<StashFile[]>([])
   const [loading, setLoading] = useState(false)
@@ -802,20 +803,25 @@ export function StashProvider({ children }: { children: ReactNode }) {
   )
 
   const runSearch = useCallback(async (query: string) => {
+    const run = ++searchRunRef.current
     setSearchQuery(query)
     if (!query.trim()) {
       setSearchResults(null)
       return
     }
     try {
-      setSearchResults(await Search.search(query))
+      const pubkey = authPort.pubkey
+      const hits = await Search.search(query)
+      const found = pubkey && hits.length ? filesFound(await fetchDrive(pubkey), hits) : []
+      if (searchRunRef.current === run && authPort.pubkey === pubkey) setSearchResults(found)
     } catch (err) {
       console.error('search failed', err)
-      setSearchResults([])
+      if (searchRunRef.current === run) setSearchResults([])
     }
   }, [])
 
   const clearSearch = useCallback(() => {
+    searchRunRef.current++
     setSearchQuery('')
     setSearchResults(null)
   }, [])

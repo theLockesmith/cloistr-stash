@@ -16,6 +16,8 @@ export interface StashFile {
   deletedAt?: number
   /** User-defined tags for filtering/organisation (stored as Nostr 't' tags). */
   tags?: string[]
+  /** Author of the file's event: who owns it. Absent when not known. */
+  pubkey?: string
   /** File key wrapped (envelope-encrypted) to the owner's pubkey. Present after wrapped-key migration. */
   owner_key?: string
   [key: string]: unknown

@@ -61,3 +61,13 @@ export function filesIn(drive: DriveSnapshot, folderId: string): StashFile[] {
 export function foldersIn(drive: DriveSnapshot, parentId: string): StashFolder[] {
   return drive.folders.filter((f) => (f.parent_id || '') === parentId)
 }
+
+/**
+ * The drive's own entries for search hits, in hit order. A hit is an index
+ * record with no folder, key or author, so acting on it would pick the wrong
+ * key. Trashed files and ones no longer in the drive are left out.
+ */
+export function filesFound(drive: DriveSnapshot, hits: ReadonlyArray<{ fileId: string }>): StashFile[] {
+  const live = new Map(drive.files.filter((f) => !f.deleted_at).map((f) => [f.id, f]))
+  return hits.flatMap((h) => live.get(h.fileId) ?? [])
+}
