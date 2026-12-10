@@ -141,6 +141,17 @@ describe('accepting a share is remembered', () => {
     Keys.keyCache.clear()
     expect((await asListed(share)).accepted).toBe(true)
   })
+
+  it("a stranger's share naming a folder id we already hold a key for is not accepted", async () => {
+    const share = fileShare('s4', { type: 'folder', folderId: 'f-held', folderName: 'trap', folderKey: 'nip44:00' })
+    for (const sharedBy of [ME, 'd'.repeat(64)]) {
+      await Keys.storeEncryptedKey('folder:f-held', Crypto.generateKey(), 'f-held', { replace: true, sharedBy })
+      expect((await asListed(share)).accepted, sharedBy).toBe(false)
+    }
+    // Saved before the sender was recorded: still reads as accepted.
+    await Keys.storeEncryptedKey('folder:f-held', Crypto.generateKey(), 'f-held', { replace: true })
+    expect((await asListed(share)).accepted).toBe(true)
+  })
 })
 
 describe('browsing a shared folder', () => {

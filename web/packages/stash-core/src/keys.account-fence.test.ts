@@ -135,7 +135,7 @@ describe('an account switch mid-action writes nothing for the new account', () =
       return real(...args)
     })
     const tag = relay.events[0].tags.find((t) => t[0] === 'key')![1]
-    const run = Sharing.shareFolder({ id: 'f-1', name: 'f', encrypted_key: tag } as never, RECIPIENT)
+    const run = Sharing.shareFolder({ id: 'f-1', name: 'f', pubkey: Keys.userPubkey, encrypted_key: tag } as never, RECIPIENT)
     await settle()
     await switchAccount()
     release()
