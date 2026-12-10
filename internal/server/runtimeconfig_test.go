@@ -285,3 +285,18 @@ func TestEmbedRefusesFramingWithNoParentConfigured(t *testing.T) {
 		t.Errorf("CSP = %q, want 'none'", got)
 	}
 }
+
+// @cloistr/ui 0.51 needs baseDomain on any host that is not a Cloistr one (CI,
+// self-hosted). Unset, the key is left out: a Cloistr host derives it itself.
+func TestConfigJSBaseDomain(t *testing.T) {
+	s := setupTestServer(t)
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(map[string]string{"CLOISTR_BASE_DOMAIN": "smoke.invalid"}))
+	if got, _ := configJS(t, s); got["baseDomain"] != "smoke.invalid" {
+		t.Errorf("baseDomain = %q, want smoke.invalid", got["baseDomain"])
+	}
+
+	s.runtimeConfig = mustRuntimeConfig(t, envFrom(nil))
+	if got, w := configJS(t, s); strings.Contains(w.Body.String(), "baseDomain") {
+		t.Errorf("unset base domain served: %v", got)
+	}
+}

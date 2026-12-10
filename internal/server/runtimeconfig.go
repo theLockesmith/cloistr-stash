@@ -33,6 +33,10 @@ type RuntimeConfig struct {
 	// sends it as the embed's CSP frame-ancestors; the embed checks its parent
 	// against it. Empty means no site may frame the embed.
 	EmbedParents string `json:"embedParents"`
+	// BaseDomain is the domain the shared UI builds links to other services
+	// from. Optional: on a cloistr.xyz or staging.cloistr.xyz host the UI takes
+	// it from its own hostname; any other host must set it (@cloistr/ui 0.51+).
+	BaseDomain string `json:"baseDomain,omitempty"`
 }
 
 // embedOrigin is the only shape an embed parent may take: https://host[:port],
@@ -70,6 +74,7 @@ func runtimeConfigFromEnv(getenv func(string) string) (RuntimeConfig, error) {
 		AppURL:       getenv("CLOISTR_APP_URL"),
 		Environment:  getenv("CLOISTR_ENVIRONMENT"),
 		EmbedParents: parents,
+		BaseDomain:   getenv("CLOISTR_BASE_DOMAIN"),
 	}, nil
 }
 
