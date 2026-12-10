@@ -22,6 +22,9 @@ const (
 	ContextKeyAuthorized contextKey = "authorized"
 )
 
+// DefaultSessionCookie is the signer's session cookie unless configured otherwise.
+const DefaultSessionCookie = "auth_token"
+
 // signerSessionEntry is a cached signer-session → pubkey resolution.
 type signerSessionEntry struct {
 	pubkey  string
@@ -37,23 +40,25 @@ type AuthMiddleware struct {
 	// signerURL enables unified-auth: the .cloistr.xyz session cookie (or a
 	// Bearer signer JWT) is validated against the signer's /users/me and mapped
 	// to a pubkey. Empty = disabled (Blossom Nostr-event auth only).
-	signerURL   string
-	httpClient  *http.Client
+	signerURL     string
+	sessionCookie string // the only cookie name read and forwarded
+	httpClient    *http.Client
 
 	// NIP-98 checks: configured origins and the replay cache (SetHTTPAuth).
-	validate ValidateOptions
-	sessionMu   sync.RWMutex
+	validate     ValidateOptions
+	sessionMu    sync.RWMutex
 	sessionCache map[string]signerSessionEntry
 }
 
 // NewAuthMiddleware creates a new auth middleware
 func NewAuthMiddleware(whitelist *Whitelist, signerURL string, logger *slog.Logger) *AuthMiddleware {
 	return &AuthMiddleware{
-		whitelist:    whitelist,
-		logger:       logger,
-		signerURL:    signerURL,
-		httpClient:   &http.Client{Timeout: 5 * time.Second},
-		sessionCache: make(map[string]signerSessionEntry),
+		whitelist:     whitelist,
+		logger:        logger,
+		signerURL:     signerURL,
+		sessionCookie: DefaultSessionCookie,
+		httpClient:    &http.Client{Timeout: 5 * time.Second},
+		sessionCache:  make(map[string]signerSessionEntry),
 	}
 }
 
@@ -64,8 +69,17 @@ func NewAuthMiddlewareWithPlatform(whitelist *Whitelist, platformClient *platfor
 		platformClient: platformClient,
 		logger:         logger,
 		signerURL:      signerURL,
+		sessionCookie:  DefaultSessionCookie,
 		httpClient:     &http.Client{Timeout: 5 * time.Second},
 		sessionCache:   make(map[string]signerSessionEntry),
+	}
+}
+
+// SetSessionCookie sets the one cookie name a signer session is read from and
+// forwarded under. Empty keeps DefaultSessionCookie.
+func (m *AuthMiddleware) SetSessionCookie(name string) {
+	if name != "" {
+		m.sessionCookie = name
 	}
 }
 
@@ -105,7 +119,7 @@ func (m *AuthMiddleware) ExtractPubkey(r *http.Request) (string, error) {
 
 // resolveSignerSession validates a Cloistr signer session and returns the
 // associated pubkey, or "" if there is none / it can't be validated. It forwards
-// the caller's auth_token cookie (or Authorization header) to the signer's
+// the caller's session cookie (or Authorization header) to the signer's
 // /api/v1/users/me and reads back the pubkey. Results are cached briefly to keep
 // the file-serving hot path fast and to avoid hammering the signer.
 func (m *AuthMiddleware) resolveSignerSession(r *http.Request) string {
@@ -115,7 +129,7 @@ func (m *AuthMiddleware) resolveSignerSession(r *http.Request) string {
 
 	// Identify the credential (cookie preferred; Bearer accepted).
 	var cacheKey, cookieVal, bearer string
-	if c, err := r.Cookie("auth_token"); err == nil && c.Value != "" {
+	if c, err := r.Cookie(m.sessionCookie); err == nil && c.Value != "" {
 		cookieVal = c.Value
 		cacheKey = "c:" + c.Value
 	} else if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -138,7 +152,7 @@ func (m *AuthMiddleware) resolveSignerSession(r *http.Request) string {
 		return ""
 	}
 	if cookieVal != "" {
-		req.AddCookie(&http.Cookie{Name: "auth_token", Value: cookieVal})
+		req.AddCookie(&http.Cookie{Name: m.sessionCookie, Value: cookieVal})
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)

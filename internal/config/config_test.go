@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -169,5 +170,22 @@ func TestLoadCORSOrigins(t *testing.T) {
 	cfg, err = Load("/nonexistent/config.yml")
 	if err != nil || len(cfg.Server.CORSOrigins) != 0 {
 		t.Fatalf("unset: CORSOrigins = %v, err %v", cfg.Server.CORSOrigins, err)
+	}
+}
+
+// An unusable cookie name stops startup (main exits on a Load error) and the
+// error names the setting.
+func TestLoadRejectsInvalidAuthCookieName(t *testing.T) {
+	for _, name := range []string{" ", "has space", "a;b", "a=b", "a,b", "\"quoted\"", "trailing ", "é", "line\nbreak"} {
+		t.Setenv("CLOISTR_AUTH_COOKIE_NAME", name)
+		if _, err := Load("/nonexistent/config.yml"); err == nil || !strings.Contains(err.Error(), "CLOISTR_AUTH_COOKIE_NAME") {
+			t.Errorf("name %q: err = %v, want one naming CLOISTR_AUTH_COOKIE_NAME", name, err)
+		}
+	}
+	for _, name := range []string{"", "auth_token", "cloistr_staging_auth_token"} {
+		t.Setenv("CLOISTR_AUTH_COOKIE_NAME", name)
+		if _, err := Load("/nonexistent/config.yml"); err != nil {
+			t.Errorf("name %q: %v", name, err)
+		}
 	}
 }
