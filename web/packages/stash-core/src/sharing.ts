@@ -502,25 +502,26 @@ export const Sharing = {
       throw new Error('Cannot share: missing folder ID')
     }
 
-    // Own folders carry their self-encrypted key tag, which is authoritative;
-    // never hand a recipient a key that disagrees with it. Untagged, whose
-    // folder it is comes from its event's author, never from the stored key's
-    // sharedBy (a crafted share sets that):
-    //  - someone else's (a re-share): the key is used as stored; the own-folder
-    //    check would drop it;
-    //  - ours: it must be verifiable, as for an upload, and a key someone else
-    //    gave us is refused until the next drive load repairs it;
-    //  - unknown author: refused.
+    // Only our own folders. Local keys are found by folder id alone, and both
+    // the id and the key tag are public, so a folder someone else made with
+    // ours copied onto it would otherwise send OUR key (!245 audit). Whose it
+    // is comes from its event's author, never from the stored key's sharedBy
+    // (a crafted share sets that).
+    if (!folder.pubkey) throw new FolderKeyUnverifiedError(folderId, 'share')
+    if (folder.pubkey !== Keys.userPubkey) {
+      throw new Error('Cannot share: only the owner of a folder can share it')
+    }
+
+    // The self-encrypted key tag is authoritative; never hand a recipient a key
+    // that disagrees with it. Untagged, the key must be verifiable, as for an
+    // upload, and one someone else gave us is refused until the next drive load
+    // repairs it.
     const fence = Keys.accountFence() ?? undefined
-    const own = !!folder.pubkey && folder.pubkey === Keys.userPubkey
-    const received = !!folder.pubkey && !own
     let folderKey: Uint8Array
     try {
       if (folder.encrypted_key) {
         folderKey = await Keys.resolveOwnFolderKey(folderId, folder.encrypted_key, folder.parent_id ?? null, fence)
-      } else if (received) {
-        folderKey = await Keys.getFolderKey(folderId, folder.parent_id ?? null, fence)
-      } else if (!own || (await Keys.folderKeySharer(folderId))) {
+      } else if (await Keys.folderKeySharer(folderId)) {
         throw new FolderKeyUnverifiedError(folderId, 'share')
       } else {
         folderKey = await Keys.resolveOwnFolderKey(folderId, undefined, folder.parent_id ?? null, fence)
@@ -1117,10 +1118,10 @@ export const Sharing = {
   },
 
   /** Whether acceptShare has stored this share's key on this device (presence only, nothing decrypted). */
-  async isShareAccepted(shareId: string, content: unknown): Promise<boolean> {
+  async isShareAccepted(shareId: string, content: unknown, sender: string): Promise<boolean> {
     const c = (content ?? {}) as { type?: string; folderId?: string }
     if (c.type === this.SHARE_TYPE_FILE) return Keys.hasStoredKey(`share:${shareId}`)
-    if (c.type === this.SHARE_TYPE_FOLDER && c.folderId) return Keys.hasStoredKey(`folder:${c.folderId}`)
+    if (c.type === this.SHARE_TYPE_FOLDER && c.folderId) return Keys.hasFolderKeyFrom(c.folderId, sender)
     return false
   },
 
@@ -1383,7 +1384,7 @@ export const Sharing = {
           content: content,
           decrypted: true,
           // A failed lookup reads as not accepted; it must not mark the share undecryptable.
-          accepted: await this.isShareAccepted(share.id, content).catch(() => false),
+          accepted: await this.isShareAccepted(share.id, content, share.owner_pubkey).catch(() => false),
         })
       } catch (err) {
         decryptedShares.push({

@@ -2,10 +2,9 @@
 // skipping the unverified check that upload applies. An own folder poisoned
 // before provenance existed was refused for uploads but could still be shared,
 // handing the recipient the planted key. Own untagged folders now go through
-// Keys.resolveOwnFolderKey; a folder whose key was shared to us (a re-share)
-// is left as it was, because the resolver drops a key someone else gave us.
-// Which one a folder is comes from its event's author (folder.pubkey), never
-// from the stored key's sharedBy: a crafted share can set that (!244 audit).
+// Keys.resolveOwnFolderKey. Only our own folders can be shared, and whose a
+// folder is comes from its event's author (folder.pubkey), never from the
+// stored key's sharedBy: a crafted share can set that (!244 audit).
 // Real Keys + Crypto; relay and signer are stubbed.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
@@ -107,19 +106,42 @@ describe('sharing an untagged folder', () => {
     expect(sent?.[1]).toBe(hex(derived))
   })
 
-  it('a folder shared to us keeps its key, and re-sharing it behaves as before', async () => {
+  // The local key is looked up by folder id alone, so a folder someone else
+  // made under one of our ids would be shared with OUR key (!245 audit).
+  it.each([
+    ['untagged', false],
+    ["carrying a copy of our folder's public key tag", true],
+  ])("someone else's folder that reuses our folder id is refused, %s; our key is not sent", async (_name, tagged) => {
+    const ours = await Keys.generateFolderKey('f-mine')
+    const tag = enc(ours)
+    await Keys.resolveOwnFolderKey('f-mine', tag, null) // as a drive load leaves it
+    const encrypt = vi.spyOn(Sharing, 'encryptForRecipient')
+
+    const out = await Sharing.shareFolder(
+      { id: 'f-mine', name: 'trap', pubkey: MALLORY, ...(tagged ? { encrypted_key: tag } : {}) } as never,
+      RECIPIENT,
+    ).catch((e: unknown) => e)
+
+    expect(encrypt.mock.calls.map(([, sent]) => sent)).not.toContain(hex(ours))
+    expect((out as Error).message).toMatch(/only the owner/)
+    expect(encrypt).not.toHaveBeenCalled()
+    expect(shares()).toEqual([])
+    // Our own folder of that id still shares, with our key.
+    await Sharing.shareFolder({ id: 'f-mine', name: 'mine', pubkey: ME, encrypted_key: tag } as never, RECIPIENT)
+    expect(encrypt.mock.calls[0]).toEqual([RECIPIENT, hex(ours)])
+  })
+
+  it('a folder shared to us is not ours to share: refused, and its stored key is untouched', async () => {
     const theirs = Crypto.generateKey()
     await Keys.storeEncryptedKey('folder:f-theirs', theirs, 'f-theirs', { sharedBy: MALLORY })
 
-    await Sharing.shareFolder({ id: 'f-theirs', name: 'theirs', pubkey: MALLORY } as never, RECIPIENT)
+    const out = await Sharing.shareFolder({ id: 'f-theirs', name: 'theirs', pubkey: MALLORY } as never, RECIPIENT).catch((e: unknown) => e)
 
+    expect((out as Error).message).toMatch(/only the owner/)
+    expect(shares()).toEqual([])
     Keys.keyCache.clear()
-    const kept = await Keys.storage!.get(`${ME}:folder:f-theirs`)
-    expect(kept?.sharedBy).toBe(MALLORY)
+    expect((await Keys.storage!.get(`${ME}:folder:f-theirs`))?.sharedBy).toBe(MALLORY)
     expect(hex((await Keys.loadEncryptedKey('folder:f-theirs'))!)).toBe(hex(theirs))
-    expect(shares()).toHaveLength(1)
-    const sent = vi.mocked(Keys.auth!.nip44Encrypt!).mock.calls.find(([pk]) => pk === RECIPIENT)
-    expect(sent?.[1]).toBe(hex(theirs))
   })
 
   it('an own folder holding a key a crafted share planted (no local key before) is refused; nothing is published', async () => {

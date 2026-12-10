@@ -748,6 +748,16 @@ export const Keys = {
     return record?.sharedBy && record.sharedBy !== this.userPubkey ? record.sharedBy : null
   },
 
+  /**
+   * Whether the key stored for this folder id came from `sender`. A key saved
+   * before senders were recorded counts; one known to be ours or another
+   * sharer's does not. For display only, never for choosing a key.
+   */
+  async hasFolderKeyFrom(folderId: string, sender: string): Promise<boolean> {
+    const record = await (await this.ensureStorage()).get(`${this.userPubkey}:folder:${folderId}`)
+    return !!record && (!record.sharedBy || record.sharedBy === sender)
+  },
+
   async resolveOwnFolderKey(
     folderId: string,
     keyTag: string | undefined,
