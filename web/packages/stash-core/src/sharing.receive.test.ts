@@ -27,6 +27,7 @@ import { Keys } from './keys'
 import type { AuthPort } from './keys'
 import { Crypto } from './crypto'
 import { InMemoryKeyStorage } from './key-storage'
+import type { DriveSnapshot } from './drive'
 
 function mockAuth(): AuthPort {
   return {
@@ -193,5 +194,28 @@ describe('browsing a shared folder', () => {
   it('refuses a blob whose hash is not the one the owner signed', async () => {
     fetchMock.mockImplementation(async () => new Response(new Uint8Array([1, 2, 3])))
     await expect(Sharing.downloadFromSharedFolder(sharedFile(), fileKey)).rejects.toThrow(/hash/i)
+  })
+
+  // Headless parity: the caller holds the listing, or only the folder key.
+  it('downloads with the listing browseSharedFolder returned', async () => {
+    const listing = { files: [sharedFile()], fileKeys: new Map([['file-1', fileKey]]) } as unknown as DriveSnapshot
+    const result = await Sharing.downloadFromSharedFolder(sharedFile(), listing)
+    expect(new TextDecoder().decode(result.data)).toBe('hello from alice')
+  })
+
+  it("downloads a pre-wrapping file with the folder's key, as the listing derives it", async () => {
+    const folderKey = Crypto.generateKey()
+    const derived = await Keys.deriveKey(folderKey, 'file-1', Keys.CONTEXT_FILE)
+    blob = await Crypto.encryptFile(PLAINTEXT.slice(), derived)
+    blobSha = await Crypto.hash(blob)
+    const result = await Sharing.downloadFromSharedFolder(sharedFile(), folderKey)
+    expect(new TextDecoder().decode(result.data)).toBe('hello from alice')
+  })
+
+  it("says plainly when only the listing can open the file (its key is not derived from the folder's)", async () => {
+    const err = await Sharing.downloadFromSharedFolder({ ...sharedFile(), owner_key: 'env' }, Crypto.generateKey()).catch((e) => e)
+    expect(err).toBeInstanceOf(SharedKeyCannotOpenError)
+    const missing = { files: [], fileKeys: new Map() } as unknown as DriveSnapshot
+    expect(await Sharing.downloadFromSharedFolder(sharedFile(), missing).catch((e) => e)).toBeInstanceOf(SharedKeyCannotOpenError)
   })
 })

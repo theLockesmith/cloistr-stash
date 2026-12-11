@@ -57,6 +57,21 @@ export const API = {
    * 401 (no session) the request is signed with NIP-98 for its exact URL,
    * and later reads sign directly.
    */
+  /**
+   * The absolute URL a NIP-98 'u' tag must name. From baseURL when it is
+   * absolute (headless use sets it); only a relative baseURL, as the web app
+   * uses, falls back to the page's origin.
+   */
+  absoluteURL(path: string): string {
+    const base = /^https?:\/\//i.test(this.baseURL)
+      ? this.baseURL
+      : (globalThis as { window?: { location?: { origin?: string } } }).window?.location?.origin
+    if (!base) {
+      throw new Error('Cannot sign a request: set an absolute API base URL (configure apiBaseUrl) when running outside a browser')
+    }
+    return new URL(path, base).href
+  },
+
   async ownGet(path: string): Promise<Response> {
     if (!this.ownReadsNeedSignature) {
       const response = await fetch(path)
@@ -64,8 +79,7 @@ export const API = {
       this.ownReadsNeedSignature = true
     }
     if (!this.httpAuth) return fetch(path)
-    // The u tag must be the absolute URL the server sees.
-    const url = new URL(path, window.location.origin).href
+    const url = this.absoluteURL(path)
     return fetch(path, { headers: { Authorization: await this.httpAuth(url, 'GET') } })
   },
 
@@ -255,8 +269,7 @@ export const API = {
     const info = (await probe.json()) as QuotaInfo
     if (!info.enabled) return info
 
-    // The u tag must be the absolute URL the server sees.
-    const url = new URL(path, window.location.origin).href
+    const url = this.absoluteURL(path)
     const response = await fetch(path, { headers: { Authorization: await sign(url, 'GET') } })
     if (!response.ok) throw new Error(`Failed to get quota: ${response.status}`)
     return response.json()
