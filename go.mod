@@ -3,7 +3,7 @@ module git.aegis-hq.xyz/coldforge/cloistr-stash
 go 1.26.6
 
 require (
-	git.aegis-hq.xyz/coldforge/cloistr-common v0.6.0
+	git.aegis-hq.xyz/coldforge/cloistr-common v0.6.3
 	github.com/coder/websocket v1.8.15
 	github.com/joho/godotenv v1.5.1
 	github.com/lib/pq v1.12.3
@@ -45,3 +45,5 @@ require (
 	golang.org/x/sys v0.48.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+replace github.com/nbd-wtf/go-nostr => git.aegis-hq.xyz/coldforge/go-nostr v0.52.3-cloistr.5
