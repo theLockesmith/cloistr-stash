@@ -88,6 +88,11 @@ func ValidateAuthHeaderOpts(r *http.Request, header string, now time.Time, opts 
 	if err != nil {
 		return "", err
 	}
+	// CheckSignature hashes the content itself and ignores the id field, so the
+	// id is checked here; the replay cache below relies on it.
+	if !ev.CheckID() {
+		return "", ErrAuthEvent
+	}
 	if !verified(ev) {
 		return "", ErrAuthSignature
 	}

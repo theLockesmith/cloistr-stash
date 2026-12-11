@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,5 +136,38 @@ func TestNIP98SameURLSameSecondWithNonceAccepted(t *testing.T) {
 		if _, err := ValidateAuthHeaderOpts(r(), withNonce(n), now, opts); err != nil {
 			t.Fatalf("nonce %s refused: %v", n, err)
 		}
+	}
+}
+
+// An event's id is the hash of its content. A header whose id is anything
+// else is refused, on both accepted kinds, and is not recorded.
+func TestAuthEventIDMustMatchTheEvent(t *testing.T) {
+	sk := nostr.GeneratePrivateKey()
+	now := time.Now()
+	opts := ValidateOptions{Origins: []string{stashOrigin}, Replay: NewReplayCache()}
+	get := func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/files", nil) }
+	ev := signed(t, sk, KindHTTPAuth, now, nip98Tags(stashOrigin+"/api/files", "GET"))
+	if _, err := ValidateAuthHeaderOpts(get(), header(t, ev), now, opts); err != nil {
+		t.Fatalf("first use refused: %v", err)
+	}
+	for _, id := range []string{strings.Repeat("0", 64), strings.ToUpper(ev.ID), "", "x"} {
+		changed := *ev
+		changed.ID = id
+		if _, err := ValidateAuthHeaderOpts(get(), header(t, &changed), now, opts); !errors.Is(err, ErrAuthEvent) {
+			t.Errorf("id %q: want ErrAuthEvent, got %v", id, err)
+		}
+	}
+	if n := opts.Replay.Len(); n != 1 {
+		t.Errorf("cache holds %d ids, want only the real one", n)
+	}
+
+	up := signed(t, sk, KindBlossomAuth, now, nostr.Tags{{"t", "upload"}, {"expiration", strconv.FormatInt(now.Add(time.Minute).Unix(), 10)}})
+	post := func() *http.Request { return httptest.NewRequest(http.MethodPost, "/api/files", nil) }
+	if _, err := ValidateAuthHeaderOpts(post(), header(t, up), now, opts); err != nil {
+		t.Fatalf("upload event refused: %v", err)
+	}
+	up.ID = strings.Repeat("0", 64)
+	if _, err := ValidateAuthHeaderOpts(post(), header(t, up), now, opts); !errors.Is(err, ErrAuthEvent) {
+		t.Errorf("upload event: want ErrAuthEvent, got %v", err)
 	}
 }
