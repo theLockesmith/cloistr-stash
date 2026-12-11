@@ -1187,21 +1187,45 @@ export const Sharing = {
    * `mimeType` is the owner's claim: never use it as a blob type (saveAsDownload
    * always saves application/octet-stream).
    */
-  async downloadFromSharedFolder(file: StashFile, key: Uint8Array): Promise<SharedFileDownload> {
+  /**
+   * `keys` is the listing browseSharedFolder returned (works for every file it
+   * lists), or a key: the file's own key, or the shared folder's key, which
+   * opens files whose key derives from it (old files with no owner_key). Any
+   * other file needs the listing.
+   */
+  async downloadFromSharedFolder(file: StashFile, keys: DriveSnapshot | Uint8Array): Promise<SharedFileDownload> {
     const name = file.name || 'shared-file'
+    const candidates: Uint8Array[] = []
+    let derived: Uint8Array | undefined // ours to wipe; the caller's keys are not
+    if (keys instanceof Uint8Array) {
+      candidates.push(keys)
+      if (file.id && !file.owner_key && file.sealed !== true) {
+        derived = await Keys.deriveKey(keys, file.id, Keys.CONTEXT_FILE)
+        candidates.push(derived)
+      }
+    } else {
+      const own = file.id ? keys.fileKeys.get(file.id) : undefined
+      if (own) candidates.push(own)
+    }
     if (!file.sha256) throw new Error('File has no content hash')
     const sha256 = file.sha256.toLowerCase()
     const response = await fetch(API.getDownloadURL(sha256))
     if (!response.ok) throw new Error(`Download failed: ${response.status}`)
     const stored = new Uint8Array(await response.arrayBuffer())
     if ((await Crypto.hash(stored)) !== sha256) throw new Error('Shared file does not match its hash')
-    let data: Uint8Array
     try {
-      data = await Crypto.decryptFile(stored, key)
-    } catch {
-      throw new SharedKeyCannotOpenError(name)
+      for (const key of candidates) {
+        try {
+          const data = await Crypto.decryptFile(stored, key)
+          return { data, name, mimeType: file.mime_type || 'application/octet-stream' }
+        } catch {
+          // try the next candidate
+        }
+      }
+    } finally {
+      if (derived) Crypto.wipeKey(derived)
     }
-    return { data, name, mimeType: file.mime_type || 'application/octet-stream' }
+    throw new SharedKeyCannotOpenError(name)
   },
 
   /** The name and kind of an incoming share, read from its encrypted content (name null if unreadable). */
