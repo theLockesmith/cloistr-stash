@@ -146,7 +146,7 @@ describe('an account switch while the Blossom auth is signed sends nothing', () 
     const blob = await Crypto.encryptFile(new Uint8Array([7, 7, 7]), key)
     vi.stubGlobal('fetch', async () => new Response(blob as BodyInit))
     const out = await switchWhileSigning(() =>
-      Sharing.revokeAndReencryptFile({ id: 'file-1', file_id: 'file-1', sha256: 'a'.repeat(64), name: 'r.txt' } as never),
+      Sharing.revokeAndReencryptFile({ id: 'file-1', pubkey: Keys.userPubkey, file_id: 'file-1', sha256: 'a'.repeat(64), name: 'r.txt' } as never),
     )
     expect(out).toBeInstanceOf(Error)
     expect(calls.upload).toBe(0)

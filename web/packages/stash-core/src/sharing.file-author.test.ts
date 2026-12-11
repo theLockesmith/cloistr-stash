@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } fr
 const { ME, OTHER, published } = vi.hoisted(() => ({
   ME: '4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766',
   OTHER: 'e'.repeat(64),
-  published: [] as Array<{ kind: number }>,
+  published: [] as Array<{ kind: number; tags?: string[][] }>,
 }))
 
 vi.mock('./relay', () => ({ Relay: { subscribe: async () => [], query: async () => [] } }))
@@ -30,6 +30,8 @@ import { InMemoryKeyStorage } from './key-storage'
 import { Sharing } from './sharing'
 import { Collaboration, type CollabFile, type CollabSession } from './collaboration'
 import type { StashFile } from './types'
+import { InvalidRecipientError } from './recipient'
+import { nip19 } from 'nostr-tools'
 
 const RECIPIENT = 'c'.repeat(64)
 const hex = (k: Uint8Array) => Crypto.bytesToHex(k)
@@ -121,5 +123,71 @@ describe('inviting a collaborator', () => {
     await expect(invite({ pubkey: OTHER })).rejects.toThrow(/only the owner/)
     expect(signal).not.toHaveBeenCalled()
     expect(published).toEqual([])
+  })
+})
+
+describe('public links and revoking', () => {
+  it("our own file gets a public link; someone else's is refused before any key is looked up", async () => {
+    const own = await Sharing.generatePublicLink(file({ pubkey: ME }), 'https://stash.test')
+    expect(own.url).toMatch(/^https:\/\/stash\.test\/public\//)
+    const lookup = vi.spyOn(Keys, 'getFileKey')
+    for (const over of [{ pubkey: OTHER }, {}]) {
+      await expect(Sharing.generatePublicLink(file(over), 'https://stash.test')).rejects.toThrow(/only the owner/)
+      await expect(Sharing.createExpiringLink(file(over), 'https://stash.test', 60)).rejects.toThrow(/only the owner/)
+    }
+    expect(lookup).not.toHaveBeenCalled()
+  })
+
+  it("revoking someone else's file is refused before anything is fetched or looked up", async () => {
+    const fetchMock = vi.fn(async () => new Response(new Uint8Array(1)))
+    vi.stubGlobal('fetch', fetchMock)
+    const lookup = vi.spyOn(Keys, 'getFileKey')
+    for (const over of [{ pubkey: OTHER }, {}]) {
+      await expect(Sharing.revokeAndReencryptFile(file(over))).rejects.toThrow(/only the owner/)
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(lookup).not.toHaveBeenCalled()
+    expect(published).toEqual([])
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('recipients', () => {
+  const HEX = 'c'.repeat(64)
+  const NPUB = nip19.npubEncode(HEX)
+  const pTag = () => published.find((e) => e.kind === 30080)?.tags?.find((t) => t[0] === 'p')?.[1]
+
+  it.each([
+    ['an npub', NPUB],
+    ['an npub with spaces around it', `  ${NPUB} `],
+    ['upper-case hex', HEX.toUpperCase()],
+  ])('%s is shared with as its hex key', async (_name, input) => {
+    await Sharing.shareFile(file({ pubkey: ME }), input)
+    expect(pTag()).toBe(HEX)
+    expect(encrypt.mock.calls[0][0]).toBe(HEX)
+  })
+
+  it.each([
+    ['a malformed npub', NPUB.slice(0, -2) + 'qq'],
+    ['an nsec', nip19.nsecEncode(new Uint8Array(32).fill(1))],
+    ['short hex', 'c'.repeat(63)],
+    ['empty', '  '],
+  ])('%s is refused and nothing is published', async (_name, input) => {
+    await expect(Sharing.shareFile(file({ pubkey: ME }), input)).rejects.toBeInstanceOf(InvalidRecipientError)
+    expect(encrypt).not.toHaveBeenCalled()
+    expect(published).toEqual([])
+  })
+
+  it('an editor invite with an npub shares and signals to the hex key', async () => {
+    const signal = vi.spyOn(Collaboration, 'sendSignalingMessage').mockResolvedValue()
+    Collaboration.configure({
+      shareFile: (f, to, opts) => Sharing.shareFile(f as StashFile, to, opts as never).then(() => undefined),
+    })
+    Collaboration.sessions.set('file-1', { id: 'file-1:s', fileId: 'file-1', file: file({ pubkey: ME }) as CollabFile } as CollabSession)
+    await Collaboration.inviteCollaborator('file-1', NPUB)
+    expect(pTag()).toBe(HEX)
+    expect(signal.mock.calls[0][1]).toBe(HEX)
+    await expect(Collaboration.inviteCollaborator('file-1', 'not-a-key')).rejects.toBeInstanceOf(InvalidRecipientError)
+    expect(signal).toHaveBeenCalledTimes(1)
   })
 })

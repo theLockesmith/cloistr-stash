@@ -16,6 +16,7 @@
 //   available for relay access but the setupNostrSignaling stub is ready to
 //   be wired to a live subscription when the signaling flow is implemented.
 
+import { recipientHex } from './recipient'
 import * as Y from 'yjs'
 import { Keys, type AccountFence } from './keys'
 import { authPort } from './authBridge'
@@ -686,6 +687,7 @@ export const Collaboration = {
     if (!session) {
       throw new Error('Session not found')
     }
+    recipientPubkey = recipientHex(recipientPubkey)
 
     // Share the file (includes file key) via injected dep — Sharing.shareFile in legacy
     if (this.deps?.shareFile) {

@@ -24,6 +24,7 @@ vi.mock('./crypto', () => ({
 vi.mock('./keys', () => ({
   AccountChangedError: class AccountChangedError extends Error {},
   Keys: {
+    userPubkey: 'owner-pubkey-abc',
     wrappedKeyMode: false,
     accountFence: () => null,
     assertAccount: () => {},
@@ -96,6 +97,7 @@ vi.stubGlobal('fetch', vi.fn(async () => mockFetchResponse.clone()))
 describe('revokeAndReencryptFile: wrapped key mode', () => {
   const testFile = {
     file_id: 'old-file-id',
+    pubkey: 'owner-pubkey-abc',
     folder_id: 'folder-1',
     sha256: 'oldhash',
     name: 'secret.txt',
