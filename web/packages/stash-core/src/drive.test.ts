@@ -102,6 +102,7 @@ describe('buildOwnDrive', () => {
     expect(drive.folders.map((f) => f.name).sort()).toEqual(['Alpha', 'Beta', 'Old'])
     // Each folder names its event's author: folder sharing decides ownership on it.
     expect(drive.folders.map((f) => f.pubkey)).toEqual([OWNER, OWNER, OWNER])
+    expect(new Set(drive.files.map((f) => f.pubkey))).toEqual(new Set([OWNER]))
   })
 
   it('does not mistake the root-key event or other apps\' kind 30078 events for lost sealed files', async () => {
@@ -135,6 +136,7 @@ describe('buildOwnDrive', () => {
     const s = await sampleDrive()
     const drive = await buildOwnDrive([...s.events, legacyFile('legacy1', 'old.png')], OWNER, null)
     expect(drive.files.map((f) => f.name)).toEqual(['old.png'])
+    expect(drive.files.map((f) => f.pubkey)).toEqual([OWNER])
     expect(drive.unreadable).toHaveLength(4)
     expect(new Set(drive.unreadable.map((u) => u.reason))).toEqual(new Set(['root key unavailable']))
   })
@@ -238,6 +240,7 @@ describe('listSharedFolder', () => {
     expect(list.files.map((f) => f.name)).toEqual(['alpha.txt'])
     expect(list.folders.map((f) => f.name)).toEqual(['Beta'])
     expect(list.folders.map((f) => f.pubkey)).toEqual([OWNER])
+    expect(list.files.map((f) => f.pubkey)).toEqual([OWNER])
     expect(list.folderKeys.get(s.B.id)).toEqual(s.B.key)
   })
 

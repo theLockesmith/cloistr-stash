@@ -19,6 +19,7 @@ vi.mock('./crypto', () => ({
 let failEncrypt = false
 vi.mock('./keys', () => ({
   Keys: {
+    userPubkey: 'owner-pubkey',
     getFileKey: async () => FILE_KEY.slice(),
     deriveFileKey: async () => FILE_KEY.slice(),
     deriveRootFileKey: async () => FILE_KEY.slice(),
@@ -50,7 +51,7 @@ vi.mock('./authBridge', () => ({
 
 import { Sharing } from './sharing'
 
-const file = { id: 'file-1', folder: 'folder-1', sha256: 'abc', name: 'a.txt', owner_key: 'env' }
+const file = { id: 'file-1', folder: 'folder-1', sha256: 'abc', name: 'a.txt', owner_key: 'env', pubkey: 'owner-pubkey' }
 const recipient = 'b'.repeat(64)
 
 beforeEach(() => {

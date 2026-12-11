@@ -413,6 +413,12 @@ export const Sharing = {
       throw new Error('Cannot share: missing file ID')
     }
 
+    // Only our own files, by the author of the file's event and before any key
+    // is looked up: keys are found by folder and file id (as in shareFolder).
+    if (!file.pubkey || file.pubkey !== Keys.userPubkey) {
+      throw new Error('Cannot share: only the owner of a file can share it')
+    }
+
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
     const fence = Keys.accountFence() ?? undefined

@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Relay } from '@cloistr/stash-core/relay'
 import { Keys } from '@cloistr/stash-core/keys'
 import { Crypto } from '@cloistr/stash-core/crypto'
-import { fetchDrive, filesIn, foldersIn } from './driveSource'
+import { fetchDrive, filesFound, filesIn, foldersIn } from './driveSource'
 import { forgetDriveIndex, IndexedDBDriveIndexStore } from '@cloistr/stash-core/driveIndex'
 import { rememberDrive } from '@cloistr/stash-core/sealedDrive'
 import type { DriveSnapshot } from '@cloistr/stash-core/drive'
@@ -178,5 +178,19 @@ describe('filesIn / foldersIn', () => {
   it('foldersIn returns the direct children only', () => {
     expect(foldersIn(snap, '').map((f) => f.id)).toEqual(['top'])
     expect(foldersIn(snap, 'top').map((f) => f.id)).toEqual(['child'])
+  })
+})
+
+// Search hits are index records (no folder, key or author). What the user acts
+// on must be the drive's own entry, or sharing one picks the wrong key.
+describe('filesFound', () => {
+  it("returns the drive's own entries in hit order, without trashed or missing files", () => {
+    const a = { id: 'a', name: 'a', sha256: '1', folder_id: 'f', owner_key: 'env', pubkey: OWNER }
+    const b = { id: 'b', name: 'b', sha256: '2', pubkey: OWNER }
+    const trashed = { id: 't', name: 't', sha256: '3', deleted_at: 5 }
+    const drive = { files: [a, b, trashed] } as unknown as DriveSnapshot
+    const found = filesFound(drive, [{ fileId: 'b' }, { fileId: 'gone' }, { fileId: 't' }, { fileId: 'a' }])
+    expect(found).toEqual([b, a])
+    expect(found[1]).toBe(a)
   })
 })

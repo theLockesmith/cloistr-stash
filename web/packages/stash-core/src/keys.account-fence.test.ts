@@ -147,7 +147,7 @@ describe('an account switch mid-action writes nothing for the new account', () =
 
   it('share of a file in a derived folder', async () => {
     const release = hold('loadEncryptedKey')
-    const run = Sharing.shareFile({ id: 'file-1', folder: 'f-2', name: 'x', sha256: 'a'.repeat(64) } as never, RECIPIENT)
+    const run = Sharing.shareFile({ id: 'file-1', pubkey: Keys.userPubkey, folder: 'f-2', name: 'x', sha256: 'a'.repeat(64) } as never, RECIPIENT)
     await settle()
     await switchAccount()
     release()

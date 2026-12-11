@@ -35,6 +35,8 @@ export interface CollabFile {
   folderId?: string
   folder?: string
   name?: string
+  /** Author of the file's event; an invite shares the file, which only its owner can. */
+  pubkey?: string
 }
 
 /** A connected WebRTC peer. */
