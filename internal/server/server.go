@@ -767,6 +767,11 @@ func (s *Server) handlePublishMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify signature
+	// The id must be the event's hash; CheckSignature does not look at it.
+	if !event.CheckID() {
+		http.Error(w, "Invalid event id", http.StatusBadRequest)
+		return
+	}
 	ok, err := event.CheckSignature()
 	if err != nil || !ok {
 		s.logger.Warn("invalid event signature",
@@ -869,6 +874,11 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify signature
+	// The id must be the event's hash; CheckSignature does not look at it.
+	if !event.CheckID() {
+		http.Error(w, "Invalid event id", http.StatusBadRequest)
+		return
+	}
 	ok, err := event.CheckSignature()
 	if err != nil || !ok {
 		s.logger.Warn("invalid folder event signature",
@@ -975,6 +985,11 @@ func (s *Server) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify signature
+	// The id must be the event's hash; CheckSignature does not look at it.
+	if !event.CheckID() {
+		http.Error(w, "Invalid event id", http.StatusBadRequest)
+		return
+	}
 	ok, err := event.CheckSignature()
 	if err != nil || !ok {
 		s.logger.Warn("invalid deletion event signature",
@@ -1098,6 +1113,11 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify signature
+	// The id must be the event's hash; CheckSignature does not look at it.
+	if !event.CheckID() {
+		http.Error(w, "Invalid event id", http.StatusBadRequest)
+		return
+	}
 	ok, err := event.CheckSignature()
 	if err != nil || !ok {
 		s.logger.Warn("invalid share event signature",

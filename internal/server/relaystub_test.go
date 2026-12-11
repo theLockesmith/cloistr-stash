@@ -47,8 +47,17 @@ func newRelayStub(t *testing.T, mode string) *relayStub {
 			var typ, sub string
 			_ = json.Unmarshal(msg[0], &typ)
 			_ = json.Unmarshal(msg[1], &sub)
-			if typ == "REQ" && mode == "none" {
+			if typ == "REQ" && (mode == "none" || mode == "accept") {
 				b, _ := json.Marshal([]any{"EOSE", sub})
+				_ = c.Write(r.Context(), websocket.MessageText, b)
+			}
+			// "accept": every published event is acknowledged.
+			if typ == "EVENT" && mode == "accept" {
+				var ev struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(msg[1], &ev)
+				b, _ := json.Marshal([]any{"OK", ev.ID, true, ""})
 				_ = c.Write(r.Context(), websocket.MessageText, b)
 			}
 		}
