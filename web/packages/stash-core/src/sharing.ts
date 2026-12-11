@@ -1181,19 +1181,23 @@ export const Sharing = {
   },
 
   /**
-   * Fetch and decrypt a file listed by browseSharedFolder. The blob comes from
-   * our own Blossom by the hash the owner signed and must match it. A blob the
-   * key does not open throws SharedKeyCannotOpenError, never a bare AEAD error.
+   * Fetch and decrypt a file in a folder someone shared with us. The blob comes
+   * from our own Blossom by the hash the owner signed and must match it. A blob
+   * no key opens throws SharedKeyCannotOpenError, never a bare AEAD error.
    * `mimeType` is the owner's claim: never use it as a blob type (saveAsDownload
    * always saves application/octet-stream).
+   *
+   * `keys` is the listing browseSharedFolder returned, or a key: the file's
+   * own, or the shared folder's (from sharedFolderKey). With the folder's key,
+   * an old file's key is derived from it; any other file's is read from the
+   * folder's listing, browsed here for the folder's owner (`opts.owner`, else
+   * the file's author). Holding the folder key already allows that browse.
    */
-  /**
-   * `keys` is the listing browseSharedFolder returned (works for every file it
-   * lists), or a key: the file's own key, or the shared folder's key, which
-   * opens files whose key derives from it (old files with no owner_key). Any
-   * other file needs the listing.
-   */
-  async downloadFromSharedFolder(file: StashFile, keys: DriveSnapshot | Uint8Array): Promise<SharedFileDownload> {
+  async downloadFromSharedFolder(
+    file: StashFile,
+    keys: DriveSnapshot | Uint8Array,
+    opts: { owner?: string } = {},
+  ): Promise<SharedFileDownload> {
     const name = file.name || 'shared-file'
     const candidates: Uint8Array[] = []
     let derived: Uint8Array | undefined // ours to wipe; the caller's keys are not
@@ -1213,17 +1217,34 @@ export const Sharing = {
     if (!response.ok) throw new Error(`Download failed: ${response.status}`)
     const stored = new Uint8Array(await response.arrayBuffer())
     if ((await Crypto.hash(stored)) !== sha256) throw new Error('Shared file does not match its hash')
+    const open = async (key: Uint8Array): Promise<SharedFileDownload | null> => {
+      try {
+        return { data: await Crypto.decryptFile(stored, key), name, mimeType: file.mime_type || 'application/octet-stream' }
+      } catch {
+        return null
+      }
+    }
     try {
       for (const key of candidates) {
-        try {
-          const data = await Crypto.decryptFile(stored, key)
-          return { data, name, mimeType: file.mime_type || 'application/octet-stream' }
-        } catch {
-          // try the next candidate
-        }
+        const out = await open(key)
+        if (out) return out
       }
     } finally {
       if (derived) Crypto.wipeKey(derived)
+    }
+    // A folder key and a current file: its key is in the folder's listing.
+    const owner = opts.owner ?? (typeof file.pubkey === 'string' ? file.pubkey : undefined)
+    const folderId = (file.folder_id ?? file.folder) as string | undefined
+    if (keys instanceof Uint8Array && file.id && owner && folderId) {
+      const listing = await this.browseSharedFolder(owner, folderId, keys)
+      try {
+        const key = listing.fileKeys.get(file.id)
+        const out = key ? await open(key) : null
+        if (out) return out
+      } finally {
+        for (const k of listing.fileKeys.values()) Crypto.wipeKey(k)
+        for (const k of listing.folderKeys.values()) Crypto.wipeKey(k)
+      }
     }
     throw new SharedKeyCannotOpenError(name)
   },
