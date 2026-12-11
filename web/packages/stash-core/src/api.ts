@@ -51,13 +51,6 @@ export const API = {
   ownReadsNeedSignature: false,
 
   /**
-   * GET the caller's own data (files, folders, shares, keyring), which the
-   * server answers only to its owner:
-   * a signer session cookie, if any, rides along with the plain request; on
-   * 401 (no session) the request is signed with NIP-98 for its exact URL,
-   * and later reads sign directly.
-   */
-  /**
    * The absolute URL a NIP-98 'u' tag must name. From baseURL when it is
    * absolute (headless use sets it); only a relative baseURL, as the web app
    * uses, falls back to the page's origin.
@@ -72,6 +65,13 @@ export const API = {
     return new URL(path, base).href
   },
 
+  /**
+   * GET the caller's own data (files, folders, shares, keyring), which the
+   * server answers only to its owner:
+   * a signer session cookie, if any, rides along with the plain request; on
+   * 401 (no session) the request is signed with NIP-98 for its exact URL,
+   * and later reads sign directly.
+   */
   async ownGet(path: string): Promise<Response> {
     if (!this.ownReadsNeedSignature) {
       const response = await fetch(path)

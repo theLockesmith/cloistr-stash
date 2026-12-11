@@ -197,6 +197,25 @@ describe('browsing a shared folder', () => {
   })
 
   // Headless parity: the caller holds the listing, or only the folder key.
+  it('downloads a current file (owner_key set) with the folder key, reading its key from the folder listing', async () => {
+    const folderKey = Crypto.generateKey()
+    const current = { ...sharedFile(), owner_key: 'env', folder_id: 'f-alice' }
+    const browse = vi.spyOn(Sharing, 'browseSharedFolder').mockImplementation(async (owner, folderId, key) => {
+      expect([owner, folderId, Crypto.bytesToHex(key)]).toEqual([ALICE, 'f-alice', Crypto.bytesToHex(folderKey)])
+      return { files: [current], folders: [], fileKeys: new Map([['file-1', fileKey.slice()]]), folderKeys: new Map() } as unknown as DriveSnapshot
+    })
+    const result = await Sharing.downloadFromSharedFolder(current, folderKey, { owner: ALICE })
+    expect(new TextDecoder().decode(result.data)).toBe('hello from alice')
+    expect(browse).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a wrong folder key for a current file: its listing has no key that opens it', async () => {
+    const current = { ...sharedFile(), owner_key: 'env', folder_id: 'f-alice' }
+    vi.spyOn(Sharing, 'browseSharedFolder').mockResolvedValue({ files: [], folders: [], fileKeys: new Map(), folderKeys: new Map() } as unknown as DriveSnapshot)
+    const err = await Sharing.downloadFromSharedFolder(current, Crypto.generateKey(), { owner: ALICE }).catch((e) => e)
+    expect(err).toBeInstanceOf(SharedKeyCannotOpenError)
+  })
+
   it('downloads with the listing browseSharedFolder returned', async () => {
     const listing = { files: [sharedFile()], fileKeys: new Map([['file-1', fileKey]]) } as unknown as DriveSnapshot
     const result = await Sharing.downloadFromSharedFolder(sharedFile(), listing)
