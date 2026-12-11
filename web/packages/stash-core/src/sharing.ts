@@ -24,6 +24,7 @@ import * as Sealed from './driveWrite'
 import { writeContext, writesSealed } from './sealedDrive'
 import { SEALED_FILE_KIND } from './sealed'
 import { listSharedFolder, type DriveSnapshot } from './drive'
+import { recipientHex } from './recipient'
 import type { UnsignedEvent, SignedEvent } from './relay'
 import type { StashFile, StashFolder } from './types'
 
@@ -360,6 +361,16 @@ async function createDeleteAuth(sha256: string): Promise<string> {
   return `Nostr ${btoa(JSON.stringify(signed))}`
 }
 
+/**
+ * Only our own files, by the author of the file's event, checked before any
+ * key is looked up: file keys are found by folder and file id.
+ */
+function assertOwnFile(file: StashFile, action: 'share' | 'link' | 'revoke'): void {
+  if (file.pubkey && file.pubkey === Keys.userPubkey) return
+  const what = { share: 'share it', link: 'make a public link to it', revoke: 'revoke its shares' }[action]
+  throw new Error(`Cannot ${action === 'link' ? 'generate link' : action}: only the owner of a file can ${what}`)
+}
+
 // ─── Sharing singleton ────────────────────────────────────────────────────────
 
 export const Sharing = {
@@ -413,11 +424,8 @@ export const Sharing = {
       throw new Error('Cannot share: missing file ID')
     }
 
-    // Only our own files, by the author of the file's event and before any key
-    // is looked up: keys are found by folder and file id (as in shareFolder).
-    if (!file.pubkey || file.pubkey !== Keys.userPubkey) {
-      throw new Error('Cannot share: only the owner of a file can share it')
-    }
+    assertOwnFile(file, 'share')
+    recipientPubkey = recipientHex(recipientPubkey)
 
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
@@ -517,6 +525,7 @@ export const Sharing = {
     if (folder.pubkey !== Keys.userPubkey) {
       throw new Error('Cannot share: only the owner of a folder can share it')
     }
+    recipientPubkey = recipientHex(recipientPubkey)
 
     // The self-encrypted key tag is authoritative; never hand a recipient a key
     // that disagrees with it. Untagged, the key must be verifiable, as for an
@@ -639,6 +648,7 @@ export const Sharing = {
     if (!fileId) {
       throw new Error('Cannot generate link: missing file ID')
     }
+    assertOwnFile(file, 'link')
 
     // The account this action is for: the key fetch and any publish below
     // refuse once it changes (an account switch mid-action).
@@ -764,6 +774,7 @@ export const Sharing = {
     if (!fileId) {
       throw new Error('Cannot revoke: missing file ID')
     }
+    assertOwnFile(file, 'revoke')
     // The account this revoke is for: every key fetch, signature, upload,
     // publish and delete below refuses once it changes.
     const fence = Keys.accountFence() ?? undefined

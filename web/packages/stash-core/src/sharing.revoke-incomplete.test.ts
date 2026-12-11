@@ -158,6 +158,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20))
 const OLD = 'a'.repeat(64)
 const FILE = {
   id: 'file-1',
+  pubkey: '4d4b6cd1361032ca9bd2aeb9d900aa4d45d9ead80ac9423374c451a7254d0766',
   file_id: 'file-1',
   sha256: OLD,
   name: 'r.txt',
